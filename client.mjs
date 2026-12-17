@@ -1,6 +1,7 @@
 const STORAGE_GRANT_KEY = "avatarGrantId";
 const ATTR_PATCHED = "data-folia-am-custom-avatar";
 const ATTR_ORIG_SRC = "data-folia-am-orig-src";
+const ATTR_ORIG_STYLE = "data-folia-am-orig-style";
 const CSS_VAR_URL = "--folia-am-avatar-url";
 
 const isValidImageUrl = (value) => {
@@ -361,15 +362,38 @@ export default async function activate(folium) {
 
     if (url) {
       const cssUrl = toCssUrl(url);
+      if (!el.hasAttribute(ATTR_ORIG_STYLE)) {
+        el.setAttribute(ATTR_ORIG_STYLE, el.getAttribute("style") || "");
+      }
       if (el.getAttribute(ATTR_PATCHED) !== "badge") {
         el.setAttribute(ATTR_PATCHED, "badge");
       }
       if (el.style.getPropertyValue(CSS_VAR_URL) !== cssUrl) {
         el.style.setProperty(CSS_VAR_URL, cssUrl);
       }
+      if (el.style.getPropertyValue("background-image") !== cssUrl) {
+        el.style.setProperty("background-image", cssUrl, "important");
+        el.style.setProperty("background-size", "cover", "important");
+        el.style.setProperty("background-position", "center", "important");
+        el.style.setProperty("background-repeat", "no-repeat", "important");
+        el.style.setProperty("background-color", "transparent", "important");
+        el.style.setProperty("color", "transparent", "important");
+        el.style.setProperty("font-size", "0", "important");
+        el.style.setProperty("overflow", "hidden", "important");
+      }
     } else if (el.hasAttribute(ATTR_PATCHED)) {
       el.removeAttribute(ATTR_PATCHED);
-      el.style.removeProperty(CSS_VAR_URL);
+      const origStyle = el.getAttribute(ATTR_ORIG_STYLE);
+      if (origStyle !== null) {
+        if (origStyle) {
+          el.setAttribute("style", origStyle);
+        } else {
+          el.removeAttribute("style");
+        }
+        el.removeAttribute(ATTR_ORIG_STYLE);
+      } else {
+        el.style.removeProperty(CSS_VAR_URL);
+      }
     }
   };
 
@@ -680,7 +704,7 @@ export default async function activate(folium) {
       scheduleApply();
       syncUI();
     });
-    const unsubTheme = ctx.subscribe ? ctx.subscribe(syncUI) : () => {};
+    const unsubTheme = ctx.onChange ? ctx.onChange(syncUI) : () => {};
 
     syncUI();
 
@@ -742,16 +766,48 @@ export default async function activate(folium) {
 
   const observer =
     typeof MutationObserver !== "undefined" && document.body
-      ? new MutationObserver(() => scheduleApply())
+      ? new MutationObserver((mutations) => {
+          const activeUrl = resolveActiveUrl();
+          const expectedCssUrl = activeUrl ? toCssUrl(activeUrl) : "";
+          for (const m of mutations) {
+            if (m.type === "childList") {
+              scheduleApply();
+              return;
+            }
+            if (m.type === "attributes") {
+              if (m.attributeName === "style") {
+                const target = m.target;
+                if (
+                  target instanceof Element &&
+                  target.hasAttribute(ATTR_PATCHED) &&
+                  expectedCssUrl &&
+                  target.style.getPropertyValue(CSS_VAR_URL) !== expectedCssUrl
+                ) {
+                  scheduleApply();
+                  return;
+                }
+              } else {
+                scheduleApply();
+                return;
+              }
+            }
+          }
+        })
       : null;
 
   observer?.observe(document.body, {
     childList: true,
     subtree: true,
     attributes: true,
-    attributeFilter: ["title", "aria-label", "data-bravais-account-avatar"],
+    attributeFilter: [
+      "title",
+      "aria-label",
+      "data-bravais-account-avatar",
+      "style",
+    ],
   });
 
+  folium.every(1000, applyAllAvatars);
   applyAllAvatars();
 
   folium.onDispose(() => {
