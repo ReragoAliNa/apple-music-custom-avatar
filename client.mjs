@@ -4,6 +4,48 @@ const ATTR_ORIG_SRC = "data-folia-am-orig-src";
 const ATTR_ORIG_STYLE = "data-folia-am-orig-style";
 const CSS_VAR_URL = "--folia-am-avatar-url";
 
+const STRINGS = {
+  zh: {
+    pickBtn: "选择图片…",
+    removeBtn: "移除",
+    enableLabel: "启用自定义头像",
+    enableDesc: "替换左上角帐户入口、切换菜单与设置页的默认首字母徽章",
+    urlLabel: "网络图片 URL",
+    urlHint: "仅支持 https://，未选择本地图片时生效",
+    statusDisabled: "自定义头像已停用",
+    statusDisabledSub: "当前恢复显示 Apple Music 默认首字母徽章",
+    statusLocal: "正在使用本地图片",
+    statusLocalFallback: "已选择的本地图片",
+    statusUrl: "正在使用网络图片",
+    statusEmpty: "尚未设置自定义头像",
+    statusEmptySub: "支持 PNG、JPG、WebP、GIF、AVIF",
+    toastUpdated: "Apple Music 头像已更新",
+    toastPickFailed: "选择图片失败",
+  },
+  en: {
+    pickBtn: "Choose Image…",
+    removeBtn: "Remove",
+    enableLabel: "Enable Custom Avatar",
+    enableDesc: "Replace the default letter badge in the topbar, account switcher, and settings",
+    urlLabel: "Image URL",
+    urlHint: "https:// only, used when no local image is chosen",
+    statusDisabled: "Custom avatar disabled",
+    statusDisabledSub: "Showing the default Apple Music letter badge",
+    statusLocal: "Using local image",
+    statusLocalFallback: "Selected local image",
+    statusUrl: "Using image URL",
+    statusEmpty: "No custom avatar set",
+    statusEmptySub: "Supports PNG, JPG, WebP, GIF, AVIF",
+    toastUpdated: "Apple Music avatar updated",
+    toastPickFailed: "Failed to pick image",
+  },
+};
+
+const getDict = (locale) =>
+  typeof locale === "string" && locale.toLowerCase().startsWith("zh")
+    ? STRINGS.zh
+    : STRINGS.en;
+
 const isValidImageUrl = (value) => {
   if (typeof value !== "string") return false;
   const trimmed = value.trim();
@@ -12,7 +54,7 @@ const isValidImageUrl = (value) => {
   if (trimmed.startsWith("data:image/")) return true;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === "https:" || parsed.protocol === "http:";
+    return parsed.protocol === "https:";
   } catch {
     return false;
   }
@@ -576,10 +618,18 @@ export default async function activate(folium) {
     container.append(styleEl, root);
 
     const syncUI = () => {
+      const dict = getDict(ctx.locale);
       const cfg = ctx.settings.get();
       const theme = ctx.getTheme?.() || {};
       const isDaylight = Boolean(theme.isDaylight);
       const accent = theme.accentColor || "#5b8def";
+
+      pickBtn.textContent = dict.pickBtn;
+      clearBtn.textContent = dict.removeBtn;
+      toggleLabel.textContent = dict.enableLabel;
+      toggleDesc.textContent = dict.enableDesc;
+      urlLabel.textContent = dict.urlLabel;
+      urlHint.textContent = dict.urlHint;
 
       root.style.setProperty("--am-accent", accent);
       root.style.setProperty(
@@ -655,30 +705,31 @@ export default async function activate(folium) {
       }
 
       if (!enabled) {
-        titleEl.textContent = "自定义头像已停用";
-        subEl.textContent = "当前恢复显示 Apple Music 默认首字母徽章";
+        titleEl.textContent = dict.statusDisabled;
+        subEl.textContent = dict.statusDisabledSub;
       } else if (hasLocal) {
-        titleEl.textContent = "正在使用本地图片";
-        subEl.textContent = cfg.localFileName || "已选择的本地图片";
+        titleEl.textContent = dict.statusLocal;
+        subEl.textContent = cfg.localFileName || dict.statusLocalFallback;
       } else if (hasUrl) {
-        titleEl.textContent = "正在使用网络图片";
+        titleEl.textContent = dict.statusUrl;
         subEl.textContent = cfg.imageUrl.trim();
       } else {
-        titleEl.textContent = "尚未设置自定义头像";
-        subEl.textContent = "支持 PNG、JPG、WebP、GIF、AVIF";
+        titleEl.textContent = dict.statusEmpty;
+        subEl.textContent = dict.statusEmptySub;
       }
     };
 
     pickBtn.addEventListener("click", async () => {
+      const dict = getDict(ctx.locale);
       try {
         const handle = await pickLocalAvatar();
         if (handle) {
-          folium.ui.toast("Apple Music 头像已更新", { type: "success" });
+          folium.ui.toast(dict.toastUpdated, { type: "success" });
           syncUI();
         }
       } catch (err) {
         folium.log.error("Failed to pick avatar", err);
-        folium.ui.toast("选择图片失败", { type: "error" });
+        folium.ui.toast(dict.toastPickFailed, { type: "error" });
       }
     });
 
@@ -764,50 +815,10 @@ export default async function activate(folium) {
     sectionHandle.settings.set({ localFileName: "已选择的本地图片" });
   }
 
-  const observer =
-    typeof MutationObserver !== "undefined" && document.body
-      ? new MutationObserver((mutations) => {
-          const activeUrl = resolveActiveUrl();
-          const expectedCssUrl = activeUrl ? toCssUrl(activeUrl) : "";
-          for (const m of mutations) {
-            if (m.type === "childList") {
-              scheduleApply();
-              return;
-            }
-            if (m.type === "attributes") {
-              if (m.attributeName === "style") {
-                const target = m.target;
-                if (
-                  target instanceof Element &&
-                  target.hasAttribute(ATTR_PATCHED) &&
-                  expectedCssUrl &&
-                  target.style.getPropertyValue(CSS_VAR_URL) !== expectedCssUrl
-                ) {
-                  scheduleApply();
-                  return;
-                }
-              } else {
-                scheduleApply();
-                return;
-              }
-            }
-          }
-        })
-      : null;
+  const unsubView = folium.events.on("app.viewChanged", () => scheduleApply());
+  const unsubAccount = folium.events.on("account.changed", () => scheduleApply());
 
-  observer?.observe(document.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: [
-      "title",
-      "aria-label",
-      "data-bravais-account-avatar",
-      "style",
-    ],
-  });
-
-  folium.every(1000, applyAllAvatars);
+  folium.every(1200, applyAllAvatars);
   applyAllAvatars();
 
   folium.onDispose(() => {
@@ -816,7 +827,8 @@ export default async function activate(folium) {
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    observer?.disconnect();
+    unsubView?.();
+    unsubAccount?.();
     unsubSection?.();
     if (typeof document !== "undefined") {
       const patched = document.querySelectorAll(`[${ATTR_PATCHED}]`);
